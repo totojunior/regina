@@ -220,19 +220,21 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .s-head .won { font-size: 15px; font-weight: 700; }
 .s-chev { align-self: center; justify-self: center; width: 6px; height: 6px; margin-top: -3px; border: solid var(--ink-3); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
 .student[open] .s-chev, .day[open] .s-chev { margin-top: 3px; transform: rotate(-135deg); }
-.student.is-empty summary { cursor: default; }
-.student.is-empty .s-chev { visibility: hidden; }
+.student.is-empty summary, .day.is-empty summary { cursor: default; }
+.student.is-empty .s-chev, .day.is-empty .s-chev { visibility: hidden; }
 .s-list { margin: 0; padding: 0 22px 10px 12px; list-style: none; }
 .s-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; font-size: 14px; color: var(--ink-2); }
 .s-list .won { font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .m-note { margin: -2px 16px 14px; font-size: 12px; color: var(--ink-3); }
-/* 날짜 줄: 접혀 있으면 그날 가르친 학생들, 펼치면 수업마다 시각·학생·금액 */
+/* 날짜 줄: 접혀 있으면 그날 가르친 학생들, 펼치면 수업마다 시각·학생·금액. 수업이 없던 날은 0원만 흐리게 보인다 */
 .d-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; align-items: baseline; gap: 2px 10px; font-size: 15px; }
 .d-name { display: flex; align-items: center; gap: 6px; font-weight: 600; }
 .d-name .tag { background: var(--next-bg); color: var(--next-ink); font-size: 11px; }
 .d-head .won { font-size: 15px; font-weight: 700; }
 .d-who { grid-column: 1 / 3; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
 .day[open] .d-who { display: none; }
+.day.is-empty .d-name { font-weight: 500; color: var(--ink-2); }
+.day.is-empty .won { font-weight: 600; color: var(--ink-2); }
 .d-list { margin: 0; padding: 0 22px 10px 12px; list-style: none; }
 .d-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 4px 0; font-size: 14px; color: var(--ink-2); }
 .d-list .who { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
@@ -373,6 +375,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
   // ---------- 시간 (항상 한국 시간) ----------
   const dayNum = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+  const isoDay = n => new Date(n * 864e5).toISOString().slice(0, 10); // dayNum을 다시 날짜로
   const weekdayIdx = iso => (new Date(dayNum(iso) * 864e5).getUTCDay() + 6) % 7;
   const abs = (iso, min) => dayNum(iso) * 1440 + min;
   const clock = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
@@ -454,6 +457,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
     const cur = month(t.date.slice(0, 7));
     return {
       today,
+      since: lg.since,
       month: cur,
       months: Object.keys(months).sort().reverse().map(k => months[k]),
     };
@@ -733,7 +737,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
     }));
   }
 
-  // 날짜 줄: 접혀 있으면 그날 가르친 학생들, 누르면 수업 하나하나(시각·학생·금액)가 펼쳐진다
+  // 수업이 없던 날도 0원으로 보이게 그 달의 빈 날을 채운다. 장부를 세기 시작한 날(since)부터 오늘까지만
+  function withEmptyDays(days, month, since, today) {
+    const have = new Set(days.map(x => x.date));
+    const out = days.slice();
+    for (let n = dayNum(`${month}-01`); isoDay(n).slice(0, 7) === month; n++) {
+      const date = isoDay(n);
+      if (date >= since && date <= today && !have.has(date)) out.push({ date, amount: 0, items: [] });
+    }
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  // 날짜 줄: 접혀 있으면 그날 가르친 학생들, 누르면 수업 하나하나(시각·학생·금액)가 펼쳐진다. 수업이 없던 날은 0원만 보이고 펼쳐지지 않는다
   function dayRow(x, isToday) {
     const d = el('details', 'day');
     const s = el('summary');
@@ -744,9 +759,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
     setWon(amount, x.amount);
     const chev = el('span', 's-chev');
     chev.setAttribute('aria-hidden', 'true');
-    head.append(name, amount, chev, el('span', 'd-who', [...new Set(x.items.map(it => it.name))].join(' · ')));
+    head.append(name, amount, chev);
+    if (x.items.length) head.append(el('span', 'd-who', [...new Set(x.items.map(it => it.name))].join(' · ')));
     s.append(head);
     d.append(s);
+    if (!x.items.length) { unfoldable(d); return d; }
     foldable(d, `일 ${x.date}`, isToday);
     const ul = el('ul', 'd-list');
     x.items.forEach(it => {
@@ -762,10 +779,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
     return d;
   }
 
-  function monthDays(m, current, max, today) {
+  function monthDays(m, current, max, today, since) {
     const d = monthBox(m, current, max);
-    const days = dayGroups(m);
-    const missing = m.lessons - days.reduce((a, x) => a + x.items.length, 0);
+    const taught = dayGroups(m);
+    const missing = m.lessons - taught.reduce((a, x) => a + x.items.length, 0);
+    // 날짜를 모르는 수업이 있는 달은 어느 날이 0원인지 알 수 없어서 빈 날을 채우지 않는다
+    const days = missing > 0 ? taught : withEmptyDays(taught, m.month, since, today);
     if (!days.length && !missing && !m.unpriced) { unfoldable(d); return d; }
     foldable(d, `일 ${m.month}`, current);
     if (days.length) {
@@ -798,7 +817,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
       const card = el('div', 'months');
       list.forEach(m => {
         const current = m.month === t.date.slice(0, 7);
-        card.append(bookMode === 'days' ? monthDays(m, current, max, t.date) : monthRow(m, current, max));
+        card.append(bookMode === 'days' ? monthDays(m, current, max, t.date, money.since) : monthRow(m, current, max));
       });
       const sec = el('section', 'year');
       sec.append(title, card);
